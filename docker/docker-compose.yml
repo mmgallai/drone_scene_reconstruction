@@ -1,0 +1,76 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# drone_recon — Docker Compose
+#
+# Usage (Linux):
+#   cd docker && ./run_linux.sh
+#
+# Usage (Windows — Docker Desktop + WSL2):
+#   docker\run_windows.bat
+#
+# Manual:
+#   docker compose -f docker/docker-compose.yml up --build
+#
+# Required: set SAM3_WEIGHTS_PATH in docker/.env before first run.
+# ──────────────────────────────────────────────────────────────────────────────
+
+services:
+  drone_recon:
+    build:
+      context: ..               # repo root (where src/ lives)
+      dockerfile: docker/Dockerfile
+    image: drone_recon:latest
+
+    # ── NVIDIA GPU passthrough ────────────────────────────────────────────────
+    # Requires: NVIDIA Container Toolkit on Linux
+    #           Docker Desktop with WSL2 backend on Windows (GPU auto-detected)
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, graphics, utility, compute]
+
+    environment:
+      # X11 display — forwarded from host on Linux; set to host.docker.internal:0
+      # on Windows when using VcXsrv. WSLg sets this automatically.
+      - DISPLAY=${DISPLAY:-:99}
+      # NVIDIA runtime flags
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      # Suppress Qt shared-memory warning on X11
+      - QT_X11_NO_MITSHM=1
+      # Output directory inside the container (matched to volume below)
+      - RECON_OUTPUT_DIR=/recon_output
+
+    volumes:
+      # X11 socket — Linux only; harmless if missing on Windows (Xvfb takes over)
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+
+      # SAM3 model weights — REQUIRED. Set SAM3_WEIGHTS_PATH in docker/.env
+      - ${SAM3_WEIGHTS_PATH}:/root/ros2_ws/build/drone_recon/sam3/sam3.pt:ro
+
+      # Captured images + JSON output — accessible on host after mission
+      - ${OUTPUT_DIR:-./recon_output}:/recon_output
+
+      # Gazebo Fuel model cache — persists across runs so models aren't
+      # re-downloaded every time (Fire Hydrant is ~30 MB)
+      - gz-fuel-cache:/root/.gz/fuel
+
+    # Use host network on Linux for best Gazebo transport performance.
+    # Comment this out on Windows (Docker Desktop does not support host networking).
+    network_mode: ${NETWORK_MODE:-host}
+
+    # Default command: run the full mission
+    command: >
+      ros2 launch drone_recon scene1.launch.py
+        output_dir:=/recon_output
+        headless:=true
+
+    # Keep stdin open so Ctrl-C propagates cleanly
+    stdin_open: true
+    tty: true
+
+# Named volume for Gazebo Fuel cache (works on Linux + Windows)
+volumes:
+  gz-fuel-cache:

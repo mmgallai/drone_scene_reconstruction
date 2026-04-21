@@ -1,0 +1,23 @@
+# ── ROS 2 colcon build artifacts ──────────────────────────────────────────────
+build/
+install/
+log/
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ── Docker local config (contains machine-specific paths) ─────────────────────
+# Commit docker/.env.example instead — never commit the real .env
+docker/.env
+
+# ── Mission output (captured images + JSON) ───────────────────────────────────
+recon_output/
+recon_close/
+mission_output/
+*.png
+*.jpg
+
+# ── Claude Code project settings ──────────────────────────────────────────────
+.claude/

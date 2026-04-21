@@ -1,0 +1,396 @@
+<?xml version="1.0" ?>
+<!--
+  Autonomous Drone Mission World
+  ================================
+  Features:
+    - Kinematic quadrotor (x3) with camera sensor and pose publishing
+    - AprilTag 36h11 board mounted vertically at scene center
+    - Ground plane, lighting, structured test environment
+    - Pose control via /world/mission_world/set_pose (UserCommands plugin)
+
+  Drone control: mission_node.py calls "gz service set_pose" directly.
+  Camera: bridged to /drone/camera/image_raw via ros_gz_bridge.
+  Odometry: published to /model/x3/pose_info via PosePublisher plugin.
+-->
+<sdf version="1.6">
+  <world name="mission_world">
+
+    <!-- Physics (faster step for responsive pose updates) -->
+    <physics name="4ms" type="ignored">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <!-- ===== World Plugins ===== -->
+    <plugin filename="gz-sim-physics-system"
+            name="gz::sim::systems::Physics"/>
+
+    <plugin filename="gz-sim-scene-broadcaster-system"
+            name="gz::sim::systems::SceneBroadcaster"/>
+
+    <!-- UserCommands: exposes /world/mission_world/set_pose service -->
+    <plugin filename="gz-sim-user-commands-system"
+            name="gz::sim::systems::UserCommands"/>
+
+    <!-- Sensors: needed for the camera to render -->
+    <plugin filename="gz-sim-sensors-system"
+            name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <!-- ===== Lighting ===== -->
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>1.0 1.0 1.0 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+
+    <!-- Ambient fill light -->
+    <light type="directional" name="fill_light">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 5 0 0 0</pose>
+      <diffuse>0.4 0.4 0.5 1</diffuse>
+      <specular>0.0 0.0 0.0 1</specular>
+      <direction>0.5 -0.2 -0.5</direction>
+    </light>
+
+    <!-- ===== Ground Plane ===== -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>50 50</size>
+            </plane>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>50 50</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.6 0.6 0.6 1</ambient>
+            <diffuse>0.6 0.6 0.6 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ===== Scene Markers (orbit reference circles on ground) ===== -->
+    <!-- Inner ring marker - low orbit radius 3m -->
+    <model name="orbit_ring_low">
+      <static>true</static>
+      <pose>0 0 0.01 0 0 0</pose>
+      <link name="link">
+        <visual name="visual">
+          <geometry>
+            <cylinder>
+              <radius>3.0</radius>
+              <length>0.01</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.2 0.6 0.2 0.3</ambient>
+            <diffuse>0.2 0.6 0.2 0.3</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Outer ring marker - high orbit radius 3m (same radius, different height) -->
+    <model name="center_marker">
+      <static>true</static>
+      <pose>0 0 0.005 0 0 0</pose>
+      <link name="link">
+        <visual name="visual">
+          <geometry>
+            <cylinder>
+              <radius>0.2</radius>
+              <length>0.01</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.8 0.2 0.2 1</ambient>
+            <diffuse>0.8 0.2 0.2 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ===== AprilTag Target ===== -->
+    <!--
+      A vertical panel at the scene center (0,0) bearing AprilTag IDs 0-3.
+      The board faces the +X direction (and -X direction on the reverse).
+      The drone starts at (3,0,z) facing -X, so it sees the board immediately.
+      Board dimensions: 0.8m × 0.8m (large for easy detection)
+      Board center height: 1.0m above ground.
+    -->
+    <model name="apriltag_target">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+
+      <!-- Pedestal -->
+      <link name="pedestal">
+        <pose>0 0 0.5 0 0 0</pose>
+        <visual name="pedestal_vis">
+          <geometry>
+            <cylinder>
+              <radius>0.06</radius>
+              <length>1.0</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>0.4 0.3 0.2 1</ambient>
+            <diffuse>0.4 0.3 0.2 1</diffuse>
+          </material>
+        </visual>
+        <collision name="pedestal_col">
+          <geometry>
+            <cylinder>
+              <radius>0.06</radius>
+              <length>1.0</length>
+            </cylinder>
+          </geometry>
+        </collision>
+      </link>
+
+      <!--
+        AprilTag boards: TWO vertical panels in a cross (+) arrangement.
+
+        FIX: Previous version used pitch=1.5708 which made the board HORIZONTAL
+        (flat, lying on its back). The camera viewed the top face at exactly 60°
+        from perpendicular — right at the ArUco detection limit, causing unreliable
+        detection (only 1/48 captures).
+
+        FIX: Two perpendicular VERTICAL panels, each facing along a world axis.
+          - board_xz: thin in Y, faces ±Y  (visible at orbit angles 0°, 45°, 135°, 180°, etc.)
+          - board_yz: thin in X, faces ±X  (visible at orbit angles 45°, 90°, 270°, 315°, etc.)
+        Together they give viewing angles of 30°–52° from board normal at all orbit
+        positions → reliable ArUco detection from 360° of orbit.
+
+        Board dimensions: 1.0m × 1.0m (larger = easier detection at distance)
+        Board center height: 1.0m (visible from both 2m and 4m orbit altitudes)
+        Texture: /tmp/apriltag_board.png (generated by generate_apriltag.py)
+      -->
+
+      <!-- Board facing ±Y (drone at 0°/180° sees this best: 30° from normal) -->
+      <link name="board_xz">
+        <pose>0 0 1.0 0 0 0</pose>
+        <visual name="board_vis">
+          <geometry>
+            <box><size>1.0 0.02 1.0</size></box>
+          </geometry>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+            <specular>0.0 0.0 0.0 1</specular>
+            <pbr>
+              <metal>
+                <albedo_map>file:///tmp/apriltag_board.png</albedo_map>
+                <metalness>0.0</metalness>
+                <roughness>1.0</roughness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+        <collision name="board_col">
+          <geometry><box><size>1.0 0.02 1.0</size></box></geometry>
+        </collision>
+      </link>
+
+      <!-- Board facing ±X (drone at 90°/270° sees this best: 30° from normal) -->
+      <link name="board_yz">
+        <pose>0 0 1.0 0 0 0</pose>
+        <visual name="board_vis">
+          <geometry>
+            <box><size>0.02 1.0 1.0</size></box>
+          </geometry>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+            <specular>0.0 0.0 0.0 1</specular>
+            <pbr>
+              <metal>
+                <albedo_map>file:///tmp/apriltag_board.png</albedo_map>
+                <metalness>0.0</metalness>
+                <roughness>1.0</roughness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+        <collision name="board_col">
+          <geometry><box><size>0.02 1.0 1.0</size></box></geometry>
+        </collision>
+      </link>
+    </model>
+
+    <!-- ===== Quadrotor Drone (x3) ===== -->
+    <!--
+      Kinematic drone model: gravity disabled, pose set by mission_node.py
+      via "gz service /world/mission_world/set_pose".
+
+      Components:
+        - base_link: body box with camera sensor
+        - Arm visuals (4 arms from center)
+        - Rotor disk visuals (4 spinning disks)
+
+      Camera: downward-tilted, 90° FOV, 640×480, 15 FPS
+      Topic: /world/mission_world/model/x3/link/base_link/sensor/camera/image
+      Pose:  /model/x3/pose (bridged via PosePublisher)
+    -->
+    <model name="x3">
+      <pose>3 0 2.0 0 0 3.14159</pose>  <!-- Start: at orbit, facing target -->
+
+      <!-- PosePublisher: publishes drone pose to gz topic -->
+      <plugin filename="gz-sim-pose-publisher-system"
+              name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_visual_pose>false</publish_visual_pose>
+        <publish_collision_pose>false</publish_collision_pose>
+        <publish_sensor_pose>false</publish_sensor_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>20</update_frequency>
+      </plugin>
+
+      <!-- ===== Base Link ===== -->
+      <link name="base_link">
+        <!-- gravity=false: drone is kinematically controlled -->
+        <gravity>false</gravity>
+        <self_collide>false</self_collide>
+
+        <inertial>
+          <mass>1.5</mass>
+          <inertia>
+            <ixx>0.029</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.029</iyy><iyz>0</iyz>
+            <izz>0.055</izz>
+          </inertia>
+        </inertial>
+
+        <!-- Body visual: central hub -->
+        <visual name="body_center">
+          <geometry>
+            <box><size>0.18 0.18 0.08</size></box>
+          </geometry>
+          <material>
+            <ambient>0.1 0.1 0.7 1</ambient>
+            <diffuse>0.15 0.15 0.8 1</diffuse>
+            <specular>0.3 0.3 0.3 1</specular>
+          </material>
+        </visual>
+
+        <!-- Arm: forward-right -->
+        <visual name="arm_fr">
+          <pose>0.1 -0.1 0 0 0 -0.7854</pose>
+          <geometry><box><size>0.28 0.04 0.03</size></box></geometry>
+          <material>
+            <ambient>0.15 0.15 0.15 1</ambient>
+            <diffuse>0.2 0.2 0.2 1</diffuse>
+          </material>
+        </visual>
+        <!-- Arm: forward-left -->
+        <visual name="arm_fl">
+          <pose>0.1 0.1 0 0 0 0.7854</pose>
+          <geometry><box><size>0.28 0.04 0.03</size></box></geometry>
+          <material>
+            <ambient>0.15 0.15 0.15 1</ambient>
+            <diffuse>0.2 0.2 0.2 1</diffuse>
+          </material>
+        </visual>
+        <!-- Arm: rear-right -->
+        <visual name="arm_rr">
+          <pose>-0.1 -0.1 0 0 0 0.7854</pose>
+          <geometry><box><size>0.28 0.04 0.03</size></box></geometry>
+          <material>
+            <ambient>0.15 0.15 0.15 1</ambient>
+            <diffuse>0.2 0.2 0.2 1</diffuse>
+          </material>
+        </visual>
+        <!-- Arm: rear-left -->
+        <visual name="arm_rl">
+          <pose>-0.1 0.1 0 0 0 -0.7854</pose>
+          <geometry><box><size>0.28 0.04 0.03</size></box></geometry>
+          <material>
+            <ambient>0.15 0.15 0.15 1</ambient>
+            <diffuse>0.2 0.2 0.2 1</diffuse>
+          </material>
+        </visual>
+
+        <!-- Rotor disks (purely visual, flat cylinders) -->
+        <visual name="rotor_fr">
+          <pose>0.19 -0.19 0.01 0 0 0</pose>
+          <geometry><cylinder><radius>0.12</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.3 0.7 0.3 0.8</ambient><diffuse>0.3 0.8 0.3 0.8</diffuse></material>
+        </visual>
+        <visual name="rotor_fl">
+          <pose>0.19 0.19 0.01 0 0 0</pose>
+          <geometry><cylinder><radius>0.12</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.3 0.7 0.3 0.8</ambient><diffuse>0.3 0.8 0.3 0.8</diffuse></material>
+        </visual>
+        <visual name="rotor_rr">
+          <pose>-0.19 -0.19 0.01 0 0 0</pose>
+          <geometry><cylinder><radius>0.12</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.3 0.7 0.3 0.8</ambient><diffuse>0.3 0.8 0.3 0.8</diffuse></material>
+        </visual>
+        <visual name="rotor_rl">
+          <pose>-0.19 0.19 0.01 0 0 0</pose>
+          <geometry><cylinder><radius>0.12</radius><length>0.01</length></cylinder></geometry>
+          <material><ambient>0.3 0.7 0.3 0.8</ambient><diffuse>0.3 0.8 0.3 0.8</diffuse></material>
+        </visual>
+
+        <!-- Body collision (simplified) -->
+        <collision name="body_col">
+          <geometry><box><size>0.5 0.5 0.1</size></box></geometry>
+        </collision>
+
+        <!--
+          Camera sensor
+          Pose: 0.05m forward from body center, 0.04m below, pitched 30° down.
+          At orbit radius 3m, altitude 2m: elevation to board = atan(1/3) ≈ 18° below.
+          Camera center is 30° down, board is within 90° FOV.
+          pitch = -0.5236 rad = -30°
+        -->
+        <sensor name="camera" type="camera">
+          <pose>0.05 0 -0.04 0 0.5236 0</pose>
+          <always_on>1</always_on>
+          <update_rate>15</update_rate>
+          <camera name="camera">
+            <!-- 90° horizontal FOV -->
+            <horizontal_fov>1.5708</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip>
+              <near>0.05</near>
+              <far>50</far>
+            </clip>
+            <noise>
+              <type>gaussian</type>
+              <mean>0.0</mean>
+              <stddev>0.002</stddev>
+            </noise>
+          </camera>
+        </sensor>
+
+      </link>
+    </model>
+
+  </world>
+</sdf>

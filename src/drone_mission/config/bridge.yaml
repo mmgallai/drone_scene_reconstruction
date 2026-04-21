@@ -1,0 +1,39 @@
+# ros_gz_bridge configuration
+# Bridges Gazebo Harmonic topics ↔ ROS 2 Jazzy topics
+#
+# Drone model: x3  (defined in mission_world.sdf)
+# World name: mission_world
+#
+# Direction notation:
+#   GZ_TO_ROS  = Gazebo publishes → ROS 2 subscribes
+#   ROS_TO_GZ  = ROS 2 publishes → Gazebo subscribes
+
+# ── Clock (for sim_time synchronization) ──────────────────────────────────────
+- ros_topic_name: /clock
+  gz_topic_name: /clock
+  ros_type_name: rosgraph_msgs/msg/Clock
+  gz_type_name: gz.msgs.Clock
+  direction: GZ_TO_ROS
+
+# ── Camera (drone forward-downward camera sensor) ─────────────────────────────
+# Gazebo topic format: /world/{world}/model/{model}/link/{link}/sensor/{sensor}/image
+- ros_topic_name: /drone/camera/image_raw
+  gz_topic_name: /world/mission_world/model/x3/link/base_link/sensor/camera/image
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+
+- ros_topic_name: /drone/camera/camera_info
+  gz_topic_name: /world/mission_world/model/x3/link/base_link/sensor/camera/camera_info
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS
+
+# ── Drone Pose (from PosePublisher plugin in SDF) ─────────────────────────────
+# PosePublisher publishes to /model/x3/pose (Gz pose vector)
+# We bridge this as TF-compatible geometry_msgs/Pose
+- ros_topic_name: /gz/drone/pose
+  gz_topic_name: /model/x3/pose
+  ros_type_name: geometry_msgs/msg/Pose
+  gz_type_name: gz.msgs.Pose
+  direction: GZ_TO_ROS
