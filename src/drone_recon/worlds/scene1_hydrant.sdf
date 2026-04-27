@@ -2,49 +2,175 @@
 <sdf version="1.9">
   <world name="recon_world">
 
+    <!-- ── GUI camera — south view looking north
+         Camera at (2, -13, 6): centred on X=2 (between hydrant and drone),
+         south of room, elevated.  yaw=π/2 faces +Y (north).  pitch=0.52 looks
+         down ~30°.  Scene left-to-right: hydrant(x=0) | barrier(x=3) | drone(x=5).
+    ─────────────────────────────────────────────────────────────────────── -->
+    <gui fullscreen='0'>
+      <camera name='user_camera'>
+        <pose>2 -13 6 0 0.52 1.5708</pose>
+        <view_controller>orbit</view_controller>
+      </camera>
+    </gui>
+
     <!-- ── Plugins ─────────────────────────────────────────────────────── -->
-    <plugin filename="gz-sim-physics-system"          name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-physics-system"           name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
     <plugin filename="gz-sim-user-commands-system"     name="gz::sim::systems::UserCommands"/>
     <plugin filename="gz-sim-sensors-system"           name="gz::sim::systems::Sensors">
       <render_engine>ogre2</render_engine>
     </plugin>
+    <plugin filename="gz-sim-imu-system"               name="gz::sim::systems::Imu"/>
 
-    <!-- ── Scene ──────────────────────────────────────────────────────── -->
+    <!-- ── Lighting ───────────────────────────────────────────────────── -->
     <scene>
-      <ambient>0.6 0.6 0.6 1</ambient>
-      <background>0.53 0.81 0.98 1</background>  <!-- sky blue -->
+      <ambient>0.55 0.55 0.55 1</ambient>
+      <background>0.15 0.15 0.18 1</background>
       <shadows>true</shadows>
     </scene>
 
-    <!-- ── Sun ────────────────────────────────────────────────────────── -->
     <light type="directional" name="sun">
       <cast_shadows>true</cast_shadows>
-      <pose>0 0 20 0 0.4 0.4</pose>
+      <pose>0 0 10 0 0.3 0.5</pose>
       <diffuse>1.0 0.95 0.85 1</diffuse>
       <specular>0.3 0.3 0.3 1</specular>
-      <direction>-0.5 0.2 -0.8</direction>
+      <direction>-0.4 0.2 -0.9</direction>
     </light>
 
-    <!-- ── Ground plane ───────────────────────────────────────────────── -->
+    <light type="point" name="fill_left">
+      <pose>-4 0 3.0 0 0 0</pose>
+      <diffuse>0.4 0.45 0.5 1</diffuse>
+      <specular>0.0 0.0 0.0 1</specular>
+      <attenuation><range>12</range><linear>0.1</linear></attenuation>
+      <cast_shadows>false</cast_shadows>
+    </light>
+
+    <light type="point" name="fill_right">
+      <pose>5 0 3.0 0 0 0</pose>
+      <diffuse>0.4 0.42 0.45 1</diffuse>
+      <specular>0.0 0.0 0.0 1</specular>
+      <attenuation><range>12</range><linear>0.1</linear></attenuation>
+      <cast_shadows>false</cast_shadows>
+    </light>
+
+    <!-- ── Concrete floor ─────────────────────────────────────────────── -->
     <model name="ground_plane">
       <static>true</static>
       <link name="link">
         <collision name="col">
-          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+          <geometry><plane><normal>0 0 1</normal><size>100 100</size></plane></geometry>
         </collision>
         <visual name="vis">
-          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+          <geometry><plane><normal>0 0 1</normal><size>100 100</size></plane></geometry>
           <material>
-            <ambient>0.4 0.35 0.3 1</ambient>
-            <diffuse>0.6 0.55 0.45 1</diffuse>
+            <ambient>0.32 0.30 0.28 1</ambient>
+            <diffuse>0.42 0.40 0.37 1</diffuse>
+            <specular>0.03 0.03 0.03 1</specular>
           </material>
         </visual>
       </link>
     </model>
 
-    <!-- ── Target: Fire Hydrant (Scene 1) ─────────────────────────────── -->
-    <!-- Placed at origin, drone will orbit around it -->
+    <!-- ════════════════════════════════════════════════════════════════
+         ROOM WALLS
+         Inner dimensions: 14 m (X: -7 to +7) × 10 m (Y: -5 to +5)
+         Drone max altitude: 2.5 m  →  wall height: 3.5 m
+         ════════════════════════════════════════════════════════════════ -->
+
+    <!-- East wall (drone side, x = +7) -->
+    <model name="wall_east">
+      <static>true</static>
+      <pose>7.15 0 1.75 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.30 10.60 3.50</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>0.30 10.60 3.50</size></box></geometry>
+          <material>
+            <ambient>0.52 0.50 0.47 1</ambient>
+            <diffuse>0.65 0.62 0.57 1</diffuse>
+            <specular>0.04 0.04 0.04 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- West wall (target side, x = -7) -->
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-7.15 0 1.75 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.30 10.60 3.50</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>0.30 10.60 3.50</size></box></geometry>
+          <material>
+            <ambient>0.52 0.50 0.47 1</ambient>
+            <diffuse>0.65 0.62 0.57 1</diffuse>
+            <specular>0.04 0.04 0.04 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- North wall (y = +5) -->
+    <model name="wall_north">
+      <static>true</static>
+      <pose>0 5.15 1.75 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>14.60 0.30 3.50</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>14.60 0.30 3.50</size></box></geometry>
+          <material>
+            <ambient>0.52 0.50 0.47 1</ambient>
+            <diffuse>0.65 0.62 0.57 1</diffuse>
+            <specular>0.04 0.04 0.04 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- South wall (y = -5) -->
+    <model name="wall_south">
+      <static>true</static>
+      <pose>0 -5.15 1.75 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>14.60 0.30 3.50</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>14.60 0.30 3.50</size></box></geometry>
+          <material>
+            <ambient>0.52 0.50 0.47 1</ambient>
+            <diffuse>0.65 0.62 0.57 1</diffuse>
+            <specular>0.04 0.04 0.04 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         BARRIER WALL  (x = +3, spans y = -3 to +3)
+         Leaves a 2 m gap on each side → drone must fly around, not over.
+         Height 3.5 m = drone max altitude (2.5 m) + 1 m
+         ════════════════════════════════════════════════════════════════ -->
+    <model name="barrier">
+      <static>true</static>
+      <pose>3.0 0 1.75 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.30 6.00 3.50</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>0.30 6.00 3.50</size></box></geometry>
+          <material>
+            <!-- Brick-red tint to distinguish from room walls -->
+            <ambient>0.48 0.32 0.24 1</ambient>
+            <diffuse>0.60 0.40 0.30 1</diffuse>
+            <specular>0.05 0.03 0.02 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         TARGET: Fire Hydrant  (world origin — mission_node orbits here)
+         ════════════════════════════════════════════════════════════════ -->
     <include>
       <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Fire Hydrant</uri>
       <name>target</name>
@@ -52,10 +178,136 @@
       <static>true</static>
     </include>
 
-    <!-- ── Drone: x3 ──────────────────────────────────────────────────── -->
-    <model name="x3">
-      <pose>4 0 0.1 0 0 3.14159</pose>
+    <!-- ════════════════════════════════════════════════════════════════
+         DISTRACTING OBJECTS — TARGET SIDE  (x < 3)
+         ════════════════════════════════════════════════════════════════ -->
 
+    <!-- Construction cone — target side north -->
+    <include>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Construction Cone</uri>
+      <name>cone_target_n</name>
+      <pose>-3.5 3.2 0 0 0 0</pose>
+      <static>true</static>
+    </include>
+
+    <!-- Construction cone — target side south -->
+    <include>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Construction Cone</uri>
+      <name>cone_target_s</name>
+      <pose>-2.0 -3.5 0 0 0 0.8</pose>
+      <static>true</static>
+    </include>
+
+    <!-- Steel drum / barrel (SDF cylinder) — target side -->
+    <model name="barrel_target">
+      <static>true</static>
+      <pose>1.5 3.5 0.44 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><cylinder><radius>0.28</radius><length>0.88</length></cylinder></geometry></collision>
+        <visual name="vis">
+          <geometry><cylinder><radius>0.28</radius><length>0.88</length></cylinder></geometry>
+          <material>
+            <ambient>0.10 0.25 0.10 1</ambient>
+            <diffuse>0.15 0.35 0.15 1</diffuse>
+            <specular>0.15 0.20 0.15 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Wooden crate — against west wall -->
+    <model name="crate_target">
+      <static>true</static>
+      <pose>-5.5 -2.5 0.30 0 0 0.3</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.60 0.60 0.60</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>0.60 0.60 0.60</size></box></geometry>
+          <material>
+            <ambient>0.42 0.28 0.14 1</ambient>
+            <diffuse>0.52 0.36 0.20 1</diffuse>
+            <specular>0.04 0.03 0.02 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         DISTRACTING OBJECTS — DRONE SIDE  (x > 3)
+         ════════════════════════════════════════════════════════════════ -->
+
+    <!-- Construction cone — drone side north -->
+    <include>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Construction Cone</uri>
+      <name>cone_drone_n</name>
+      <pose>5.0 3.0 0 0 0 0</pose>
+      <static>true</static>
+    </include>
+
+    <!-- Construction cone — drone side south -->
+    <include>
+      <uri>https://fuel.gazebosim.org/1.0/OpenRobotics/models/Construction Cone</uri>
+      <name>cone_drone_s</name>
+      <pose>4.5 -3.5 0 0 0 1.2</pose>
+      <static>true</static>
+    </include>
+
+    <!-- Steel drum — drone side north -->
+    <model name="barrel_drone_n">
+      <static>true</static>
+      <pose>6.0 2.0 0.44 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><cylinder><radius>0.28</radius><length>0.88</length></cylinder></geometry></collision>
+        <visual name="vis">
+          <geometry><cylinder><radius>0.28</radius><length>0.88</length></cylinder></geometry>
+          <material>
+            <ambient>0.28 0.18 0.08 1</ambient>
+            <diffuse>0.40 0.28 0.12 1</diffuse>
+            <specular>0.20 0.15 0.08 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Stacked crates — drone side south -->
+    <model name="crate_drone_lo">
+      <static>true</static>
+      <pose>5.8 -2.5 0.30 0 0 0.5</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.60 0.60 0.60</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>0.60 0.60 0.60</size></box></geometry>
+          <material>
+            <ambient>0.42 0.28 0.14 1</ambient>
+            <diffuse>0.52 0.36 0.20 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="crate_drone_hi">
+      <static>true</static>
+      <pose>5.8 -2.5 0.75 0 0 0.9</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.40 0.40 0.40</size></box></geometry></collision>
+        <visual name="vis">
+          <geometry><box><size>0.40 0.40 0.40</size></box></geometry>
+          <material>
+            <ambient>0.42 0.28 0.14 1</ambient>
+            <diffuse>0.52 0.36 0.20 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ════════════════════════════════════════════════════════════════
+         DRONE: x3  (kinematic — position set via gz service set_pose)
+         Starts on drone side (x=5, y=0), facing -X (pi radians).
+         gravity=false so it floats; mission_node teleports it each cycle.
+         ════════════════════════════════════════════════════════════════ -->
+    <model name="x3">
+      <pose>5 0 0.11 0 0 3.14159</pose>
+
+      <!-- ── Base link ─────────────────────────────────────────────── -->
       <link name="base_link">
         <gravity>false</gravity>
         <inertial>
@@ -63,25 +315,140 @@
           <inertia><ixx>0.03</ixx><iyy>0.03</iyy><izz>0.05</izz></inertia>
         </inertial>
 
-        <!-- Drone body -->
-        <visual name="body">
-          <geometry><box><size>0.45 0.45 0.12</size></box></geometry>
+        <!-- ── Body: central hub ──────────────────────────────────── -->
+        <visual name="body_top">
+          <pose>0 0 0.015 0 0 0</pose>
+          <geometry><box><size>0.11 0.11 0.025</size></box></geometry>
           <material>
-            <ambient>0.1 0.1 0.1 1</ambient>
-            <diffuse>0.2 0.2 0.2 1</diffuse>
+            <ambient>0.08 0.08 0.08 1</ambient>
+            <diffuse>0.15 0.15 0.15 1</diffuse>
+            <specular>0.3 0.3 0.3 1</specular>
+          </material>
+        </visual>
+        <visual name="body_bottom">
+          <pose>0 0 -0.010 0 0 0</pose>
+          <geometry><box><size>0.09 0.09 0.018</size></box></geometry>
+          <material>
+            <ambient>0.08 0.08 0.08 1</ambient>
+            <diffuse>0.15 0.15 0.15 1</diffuse>
+            <specular>0.3 0.3 0.3 1</specular>
           </material>
         </visual>
 
-        <!-- Camera sensor: mounted at front, tilted 30° down -->
+        <!-- ── Arms ──────────────────────────────────────────────── -->
+        <visual name="arm_x">
+          <pose>0 0 -0.002 0 0 0</pose>
+          <geometry><box><size>0.46 0.028 0.016</size></box></geometry>
+          <material><ambient>0.12 0.12 0.12 1</ambient><diffuse>0.20 0.20 0.20 1</diffuse></material>
+        </visual>
+        <visual name="arm_y">
+          <pose>0 0 -0.002 0 0 0</pose>
+          <geometry><box><size>0.028 0.46 0.016</size></box></geometry>
+          <material><ambient>0.12 0.12 0.12 1</ambient><diffuse>0.20 0.20 0.20 1</diffuse></material>
+        </visual>
+
+        <!-- ── Motor housings ─────────────────────────────────────── -->
+        <visual name="motor_px">
+          <pose>0.23 0 0.005 0 0 0</pose>
+          <geometry><cylinder><radius>0.022</radius><length>0.030</length></cylinder></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.10 0.10 0.10 1</diffuse></material>
+        </visual>
+        <visual name="motor_nx">
+          <pose>-0.23 0 0.005 0 0 0</pose>
+          <geometry><cylinder><radius>0.022</radius><length>0.030</length></cylinder></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.10 0.10 0.10 1</diffuse></material>
+        </visual>
+        <visual name="motor_py">
+          <pose>0 0.23 0.005 0 0 0</pose>
+          <geometry><cylinder><radius>0.022</radius><length>0.030</length></cylinder></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.10 0.10 0.10 1</diffuse></material>
+        </visual>
+        <visual name="motor_ny">
+          <pose>0 -0.23 0.005 0 0 0</pose>
+          <geometry><cylinder><radius>0.022</radius><length>0.030</length></cylinder></geometry>
+          <material><ambient>0.05 0.05 0.05 1</ambient><diffuse>0.10 0.10 0.10 1</diffuse></material>
+        </visual>
+
+        <!-- ── Propellers (white = ±X, dark = ±Y) ───────────────── -->
+        <visual name="prop_px">
+          <pose>0.23 0 0.026 0 0 0</pose>
+          <geometry><cylinder><radius>0.105</radius><length>0.006</length></cylinder></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.90 0.90 0.90 1</diffuse></material>
+        </visual>
+        <visual name="prop_nx">
+          <pose>-0.23 0 0.026 0 0 0</pose>
+          <geometry><cylinder><radius>0.105</radius><length>0.006</length></cylinder></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.90 0.90 0.90 1</diffuse></material>
+        </visual>
+        <visual name="prop_py">
+          <pose>0 0.23 0.026 0 0 0</pose>
+          <geometry><cylinder><radius>0.105</radius><length>0.006</length></cylinder></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.22 0.22 0.22 1</diffuse></material>
+        </visual>
+        <visual name="prop_ny">
+          <pose>0 -0.23 0.026 0 0 0</pose>
+          <geometry><cylinder><radius>0.105</radius><length>0.006</length></cylinder></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.22 0.22 0.22 1</diffuse></material>
+        </visual>
+
+        <!-- ── Landing gear ───────────────────────────────────────── -->
+        <visual name="leg_fl">
+          <pose>0.13 0.10 -0.045 0 0 0</pose>
+          <geometry><cylinder><radius>0.007</radius><length>0.065</length></cylinder></geometry>
+          <material><ambient>0.20 0.20 0.20 1</ambient><diffuse>0.28 0.28 0.28 1</diffuse></material>
+        </visual>
+        <visual name="leg_fr">
+          <pose>0.13 -0.10 -0.045 0 0 0</pose>
+          <geometry><cylinder><radius>0.007</radius><length>0.065</length></cylinder></geometry>
+          <material><ambient>0.20 0.20 0.20 1</ambient><diffuse>0.28 0.28 0.28 1</diffuse></material>
+        </visual>
+        <visual name="leg_bl">
+          <pose>-0.13 0.10 -0.045 0 0 0</pose>
+          <geometry><cylinder><radius>0.007</radius><length>0.065</length></cylinder></geometry>
+          <material><ambient>0.20 0.20 0.20 1</ambient><diffuse>0.28 0.28 0.28 1</diffuse></material>
+        </visual>
+        <visual name="leg_br">
+          <pose>-0.13 -0.10 -0.045 0 0 0</pose>
+          <geometry><cylinder><radius>0.007</radius><length>0.065</length></cylinder></geometry>
+          <material><ambient>0.20 0.20 0.20 1</ambient><diffuse>0.28 0.28 0.28 1</diffuse></material>
+        </visual>
+        <visual name="skid_left">
+          <pose>0 0.10 -0.073 0 0 0</pose>
+          <geometry><box><size>0.28 0.012 0.010</size></box></geometry>
+          <material><ambient>0.20 0.20 0.20 1</ambient><diffuse>0.28 0.28 0.28 1</diffuse></material>
+        </visual>
+        <visual name="skid_right">
+          <pose>0 -0.10 -0.073 0 0 0</pose>
+          <geometry><box><size>0.28 0.012 0.010</size></box></geometry>
+          <material><ambient>0.20 0.20 0.20 1</ambient><diffuse>0.28 0.28 0.28 1</diffuse></material>
+        </visual>
+
+        <!-- ── Camera gimbal (orange = front direction marker) ────── -->
+        <visual name="cam_gimbal">
+          <pose>0.10 0 -0.018 0 0.5236 0</pose>
+          <geometry><box><size>0.035 0.030 0.025</size></box></geometry>
+          <material>
+            <ambient>0.8 0.35 0.0 1</ambient>
+            <diffuse>1.0 0.45 0.0 1</diffuse>
+          </material>
+        </visual>
+
+        <!-- ── LiDAR dome (blue) ──────────────────────────────────── -->
+        <visual name="lidar_housing">
+          <pose>0 0 0.038 0 0 0</pose>
+          <geometry><cylinder><radius>0.030</radius><length>0.020</length></cylinder></geometry>
+          <material>
+            <ambient>0.05 0.05 0.35 1</ambient>
+            <diffuse>0.08 0.08 0.55 1</diffuse>
+          </material>
+        </visual>
+
+        <!-- ── RGB Camera (name/pose FIXED) ──────────────────────── -->
         <sensor name="camera" type="camera">
           <pose>0.1 0 0.02 0 0.5236 0</pose>
           <camera>
-            <horizontal_fov>1.5708</horizontal_fov>  <!-- 90° -->
-            <image>
-              <width>1280</width>
-              <height>720</height>
-              <format>RGB_INT8</format>
-            </image>
+            <horizontal_fov>1.5708</horizontal_fov>
+            <image><width>1280</width><height>720</height><format>RGB_INT8</format></image>
             <clip><near>0.05</near><far>100</far></clip>
           </camera>
           <update_rate>15</update_rate>
@@ -89,13 +456,80 @@
           <visualize>false</visualize>
         </sensor>
 
+        <!-- ── Depth camera ───────────────────────────────────────── -->
+        <sensor name="depth_camera" type="depth_camera">
+          <pose>0.1 0 0.02 0 0.5236 0</pose>
+          <camera>
+            <horizontal_fov>1.5708</horizontal_fov>
+            <image><width>640</width><height>480</height><format>R_FLOAT32</format></image>
+            <clip><near>0.05</near><far>20</far></clip>
+          </camera>
+          <update_rate>10</update_rate>
+          <always_on>true</always_on>
+          <visualize>false</visualize>
+        </sensor>
+
+        <!-- ── 16-channel LiDAR ───────────────────────────────────── -->
+        <sensor name="lidar" type="gpu_lidar">
+          <pose>0 0 0.05 0 0 0</pose>
+          <lidar>
+            <scan>
+              <horizontal>
+                <samples>360</samples><resolution>1</resolution>
+                <min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle>
+              </horizontal>
+              <vertical>
+                <samples>16</samples><resolution>1</resolution>
+                <min_angle>-0.2618</min_angle><max_angle>0.2618</max_angle>
+              </vertical>
+            </scan>
+            <range><min>0.10</min><max>30.0</max><resolution>0.01</resolution></range>
+            <noise><type>gaussian</type><mean>0.0</mean><stddev>0.01</stddev></noise>
+          </lidar>
+          <update_rate>10</update_rate>
+          <always_on>true</always_on>
+          <visualize>false</visualize>
+        </sensor>
+
+        <!-- ── IMU ────────────────────────────────────────────────── -->
+        <sensor name="imu" type="imu">
+          <update_rate>100</update_rate>
+          <always_on>true</always_on>
+          <imu>
+            <angular_velocity>
+              <x><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></x>
+              <y><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></y>
+              <z><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></z>
+            </angular_velocity>
+            <linear_acceleration>
+              <x><noise type="gaussian"><mean>0</mean><stddev>0.017</stddev></noise></x>
+              <y><noise type="gaussian"><mean>0</mean><stddev>0.017</stddev></noise></y>
+              <z><noise type="gaussian"><mean>0</mean><stddev>0.017</stddev></noise></z>
+            </linear_acceleration>
+          </imu>
+        </sensor>
+
       </link>
 
+      <!-- ── Pose publisher ────────────────────────────────────────── -->
       <plugin filename="gz-sim-pose-publisher-system"
               name="gz::sim::systems::PosePublisher">
+        <publish_model_pose>true</publish_model_pose>
         <publish_link_pose>true</publish_link_pose>
         <update_frequency>20</update_frequency>
       </plugin>
+
+      <!-- ── Velocity controller (Tier 1 of the flight-controller plan) ──
+           Subscribes to /model/x3/cmd_vel (gz.msgs.Twist) and applies the
+           commanded linear+angular velocity directly to the model link.
+           Harmless when not in use: if no Twist is published, the drone
+           sits still (and gravity is off, so it doesn't fall).
+           mission_node only publishes here when control_mode is set to
+           'velocity_kinematic' — by default it still uses set_pose. ─── -->
+      <plugin filename="gz-sim-velocity-control-system"
+              name="gz::sim::systems::VelocityControl">
+      </plugin>
+
     </model>
 
   </world>

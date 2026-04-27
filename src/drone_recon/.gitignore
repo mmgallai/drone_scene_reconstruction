@@ -1,0 +1,44 @@
+# Python bytecode + caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+
+# Test / lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# colcon build artifacts (if anyone builds from inside the package dir)
+build/
+install/
+log/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Local settings / venvs that might land here
+.venv/
+.venvs/
+venv/
+
+# Flight + recon outputs are at $HOME, but guard if anyone ever
+# captures into the source tree
+recon_output/
+flight_logs/
+mission_output/
+
+# Large model weights — don't ship in source
+*.ckpt
+*.pt
+*.safetensors
+*.onnx
+sam3/

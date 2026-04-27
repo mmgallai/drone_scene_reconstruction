@@ -33,11 +33,14 @@ from rclpy.node import Node
 from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, Float32, String
 from geometry_msgs.msg import PoseStamped
+from message_filters import ApproximateTimeSynchronizer, Subscriber
 # cv_bridge is NOT used here — its C extension is compiled against numpy 1.x
 # and fails with our numpy 2.x PYTHONPATH injection. Images are decoded manually.
 
 from ultralytics.models.sam import SAM, SAM3SemanticPredictor
 from ultralytics.engine.model import Model as _UltralyticsModel
+
+from drone_recon import targets as _targets
 
 
 class SAM3Semantic(SAM):
@@ -82,16 +85,21 @@ TRACKER_STATES = {'ORBIT_LOW', 'ORBIT_HIGH', 'CLIMB'}
 # How many consecutive tracker failures before we fall back to SAM3
 TRACKER_FAIL_LIMIT = 5
 
-# Camera: must match SDF (1280×720, hfov=90°)
+# message_filters sync window. RGB at 15Hz, depth at 10Hz, pose at 20Hz
+# means the worst-case gap between an RGB frame and the nearest depth
+# frame is ~50ms. 100ms slop is comfortable headroom.
+SYNC_QUEUE_SIZE = 10
+SYNC_SLOP_SECS  = 0.10
+
+# RGB camera: must match SDF (1280×720, hfov=90°)
 IMG_W, IMG_H = 1280, 720
 FX = IMG_W / (2.0 * np.tan(np.radians(45.0)))  # = 640.0 px
 
-# Approximate real-world height of each target for distance estimation
-TARGET_HEIGHTS_M = {
-    'fire hydrant': 0.60,
-    'car':          1.50,
-}
-DEFAULT_TARGET_HEIGHT_M = 0.80
+# Depth camera: must match SDF (640×480, hfov=90°, near 0.05, far 20)
+DEPTH_W, DEPTH_H = 640, 480
+DEPTH_FX = DEPTH_W / 2.0      # = 320 px (hfov=90 → fx = w/2)
+DEPTH_NEAR, DEPTH_FAR = 0.05, 20.0
+DEPTH_PATCH_HALF = 5          # 11×11 sample patch around the centroid
 
 
 # ── Node ──────────────────────────────────────────────────────────────────────
@@ -121,10 +129,11 @@ class SAM3DetectorNode(Node):
         model_size = self.get_parameter('model_size').value
         self.conf  = self.get_parameter('confidence').value
 
-        # Normalize prompt: strip whitespace, lowercase for dict lookup
+        # Normalize prompt and pull target config (height, prune box, etc.)
+        # from the shared targets table.
         self.target_prompt = prompt.strip()
-        self.target_height = TARGET_HEIGHTS_M.get(
-            self.target_prompt.lower(), DEFAULT_TARGET_HEIGHT_M)
+        self.target_cfg    = _targets.get(self.target_prompt)
+        self.target_height = self.target_cfg['height_m']
 
         # ── Load SAM3 ───────────────────────────────────────────────────
         # Path is configurable via the 'model_path' ROS parameter so it works
@@ -145,12 +154,28 @@ class SAM3DetectorNode(Node):
         self.pub_distance   = self.create_publisher(Float32,'/sam3/distance',    10)
 
         # ── Subscribers ─────────────────────────────────────────────────
-        self.sub_image = self.create_subscription(
-            Image, '/drone/camera/image_raw', self._cb_image, 10)
-        self.sub_pose = self.create_subscription(
-            PoseStamped, '/drone/pose', self._cb_pose, 10)
+        # Synchronized image / depth / pose via message_filters so we
+        # process triplets that share a timestamp (within SYNC_SLOP_SECS).
+        # This replaces the previous "snapshot self._latest_depth at SAM3
+        # input time" hack with proper timestamp-based pairing.
+        self._mf_image = Subscriber(self, Image,       '/drone/camera/image_raw')
+        self._mf_depth = Subscriber(self, Image,       '/drone/depth_camera/image_raw')
+        self._mf_pose  = Subscriber(self, PoseStamped, '/drone/pose')
+        self._sync = ApproximateTimeSynchronizer(
+            [self._mf_image, self._mf_depth, self._mf_pose],
+            queue_size=SYNC_QUEUE_SIZE,
+            slop=SYNC_SLOP_SECS,
+        )
+        self._sync.registerCallback(self._cb_synced)
+        # State changes are infrequent and don't need to share a timestamp
+        # with the camera stream — keep this as a plain subscriber.
         self.sub_state = self.create_subscription(
             String, '/mission/state', self._cb_mission_state, 10)
+        # Emit a warning if no synced triplet has arrived for this long.
+        # Catches the "depth topic stopped publishing → sync stalls" failure.
+        self._last_sync_time = 0.0
+        self._sync_warned    = False
+        self._stall_check    = self.create_timer(2.0, self._check_sync_stall)
 
         # ── Internal state ──────────────────────────────────────────────
         self.frame_count       = 0
@@ -158,6 +183,14 @@ class SAM3DetectorNode(Node):
         self._detected         = False
         self._last_detect_time = 0.0
         self._total_detections = 0
+        # Latest depth image as float32 (H, W) array, plus the depth frame
+        # captured at SAM3 input time (so we sample the depth that matches
+        # the RGB SAM3 actually saw — the drone moves during inference).
+        self._latest_depth     = None
+        self._depth_for_sam3   = None
+        # Counters for distance-source telemetry
+        self._n_dist_depth     = 0
+        self._n_dist_bbox      = 0
 
         # ── Tracker state ────────────────────────────────────────────────
         self._mission_state    = 'SEARCH'
@@ -168,8 +201,84 @@ class SAM3DetectorNode(Node):
     # Callbacks
     # ──────────────────────────────────────────────────────────────────────
 
-    def _cb_pose(self, msg: PoseStamped):
-        self.drone_z = msg.pose.position.z
+    def _check_sync_stall(self):
+        """Periodic sentinel: if the ATS sync hasn't fired in a while,
+        warn so the user knows depth or pose isn't flowing."""
+        now = time.monotonic()
+        if self._last_sync_time == 0.0:
+            return  # haven't received our first triplet yet — startup grace
+        if (now - self._last_sync_time) > 5.0 and not self._sync_warned:
+            self._sync_warned = True
+            self.get_logger().warn(
+                'No synced image/depth/pose triplet for >5s — check that '
+                '/drone/camera/image_raw, /drone/depth_camera/image_raw, '
+                'and /drone/pose are all publishing with valid stamps.')
+
+    @staticmethod
+    def _decode_depth(msg: Image):
+        """Decode a 32FC1 depth image as an (H,W) float32 numpy array.
+        Returns None on shape/encoding error."""
+        if msg.height == 0 or msg.width == 0 or len(msg.data) == 0:
+            return None
+        try:
+            arr = np.frombuffer(bytes(msg.data), dtype=np.float32)
+            return arr.reshape(msg.height, msg.width)
+        except (ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def _rgb_norm_to_depth_pixel(cx_norm: float, cy_norm: float):
+        """Map a SAM3 mask centroid in normalized RGB coords [0,1]² to a
+        pixel in the depth image. Both cameras share an optical center and
+        hfov=90°, so horizontal coords scale linearly. Vertically the depth
+        camera sees a wider FOV (480/320 vs 720/640), so we recover the
+        common ray angle and reproject it through the depth camera's
+        focal length.
+            angle_y = (ry_rgb - cy_rgb) / fy_rgb
+            ry_depth = cy_depth + angle_y * fy_depth
+        """
+        # Horizontal: same hfov → preserve normalized X
+        dx = int(round(cx_norm * DEPTH_W))
+        # Vertical: ry_rgb in pixels → angle → depth pixel
+        ry_rgb_px = cy_norm * IMG_H
+        angle_y = (ry_rgb_px - IMG_H / 2.0) / FX        # fx == fy for square pixels
+        dy = int(round(DEPTH_H / 2.0 + angle_y * DEPTH_FX))
+        # Clamp inside the depth image
+        dx = max(0, min(DEPTH_W - 1, dx))
+        dy = max(0, min(DEPTH_H - 1, dy))
+        return dx, dy
+
+    def _depth_distance(self, cx_norm: float, cy_norm: float) -> float:
+        """
+        Sample the depth image at the SAM3 mask centroid, return slant
+        range from the camera to the target in meters. Returns NaN if no
+        depth is available or the patch is mostly invalid (NaN / 0 /
+        beyond far clip).
+
+        The depth camera reports Z (distance along the optical axis), but
+        mission_node consumes `dist` as a slant range along the world ray.
+        We multiply Z by sqrt(rx² + ry² + 1) where rx,ry are the optical-
+        frame ray offsets, which is exactly Z / cos(angle_off_axis).
+        """
+        depth = self._depth_for_sam3
+        if depth is None:
+            return float('nan')
+
+        dx, dy = self._rgb_norm_to_depth_pixel(cx_norm, cy_norm)
+        H, W = depth.shape
+        x0, x1 = max(0, dx - DEPTH_PATCH_HALF), min(W, dx + DEPTH_PATCH_HALF + 1)
+        y0, y1 = max(0, dy - DEPTH_PATCH_HALF), min(H, dy + DEPTH_PATCH_HALF + 1)
+        patch = depth[y0:y1, x0:x1]
+        valid = patch[(patch > DEPTH_NEAR) & (patch < DEPTH_FAR) & np.isfinite(patch)]
+        # Need a minimum number of samples to be robust to single-pixel noise
+        if valid.size < max(3, patch.size // 4):
+            return float('nan')
+
+        z = float(np.median(valid))
+        # Convert Z → slant range
+        rx = (dx - DEPTH_W / 2.0) / DEPTH_FX
+        ry = (dy - DEPTH_H / 2.0) / DEPTH_FX  # square pixels: fy == fx
+        return z * float(np.sqrt(rx * rx + ry * ry + 1.0))
 
     def _cb_mission_state(self, msg: String):
         prev = self._mission_state
@@ -179,17 +288,37 @@ class SAM3DetectorNode(Node):
             self._tracker = None
             self._tracker_failures = 0
 
-    def _cb_image(self, msg: Image):
+    def _cb_synced(self, img_msg: Image, depth_msg: Image, pose_msg: PoseStamped):
+        """
+        Synchronized callback. Fires when an RGB frame, a depth frame,
+        and a drone pose all share a timestamp within SYNC_SLOP_SECS.
+
+        The previous architecture used three independent subscribers and
+        cached the latest of each, which meant SAM3 could process an image
+        from T0 against pose from T0+50ms and depth from T0+100ms (and even
+        worse during the ~800ms SAM3 inference). Now all three come from
+        the same instant — depth-derived distance, pose-derived target ray,
+        and the SAM3 mask all describe the same moment in time.
+        """
+        self._last_sync_time = time.monotonic()
+        self._sync_warned    = False
+
         self.frame_count += 1
 
         # Guard: skip empty/zero-dimension frames
-        if len(msg.data) == 0 or msg.width == 0 or msg.height == 0:
+        if len(img_msg.data) == 0 or img_msg.width == 0 or img_msg.height == 0:
             return
 
         # Decode image manually (avoids cv_bridge numpy 1.x/2.x ABI conflict).
         # ros_gz_bridge publishes rgb8; we need BGR for OpenCV/SAM3.
-        raw = np.frombuffer(bytes(msg.data), dtype=np.uint8)
-        frame = raw.reshape(msg.height, msg.width, 3)[:, :, ::-1].copy()
+        raw = np.frombuffer(bytes(img_msg.data), dtype=np.uint8)
+        frame = raw.reshape(img_msg.height, img_msg.width, 3)[:, :, ::-1].copy()
+
+        # Decode the matched depth frame and bind it for _depth_distance.
+        self._depth_for_sam3 = self._decode_depth(depth_msg)
+
+        # Pose is also synced to this same instant.
+        self.drone_z = pose_msg.pose.position.z
 
         use_tracker = (
             self._mission_state in TRACKER_STATES
@@ -233,17 +362,21 @@ class SAM3DetectorNode(Node):
             self._last_detect_time = now
             if not self._detected:
                 self._total_detections += 1
+                total = self._n_dist_depth + self._n_dist_bbox
+                src_mix = (f'  depth/bbox={self._n_dist_depth}/{self._n_dist_bbox}'
+                           if total > 0 else '')
                 self.get_logger().info(
                     f' [{mode}] #{self._total_detections} detected '
                     f'"{self.target_prompt}"  '
                     f'dist={dist:.2f}m  cx={cx:.2f}'
-                    + (f'  inference={elapsed_ms:.0f}ms' if elapsed_ms else ''))
+                    + (f'  inference={elapsed_ms:.0f}ms' if elapsed_ms else '')
+                    + src_mix)
             self._detected = True
         else:
             if now - self._last_detect_time > STICKY_SECS:
                 self._detected = False
 
-        self._publish(msg.header, detected, debug, cx, cy, dist)
+        self._publish(img_msg.header, detected, debug, cx, cy, dist)
 
     # ──────────────────────────────────────────────────────────────────────
     # Result Parsing
@@ -290,15 +423,25 @@ class SAM3DetectorNode(Node):
         if contours:
             x, y, bw, bh = cv2.boundingRect(max(contours, key=cv2.contourArea))
             bbox = (x, y, bw, bh)
-            if bh > 5:
+
+            # Primary: depth camera reading at the mask centroid.
+            # Fallback: bbox height + assumed real-world target height.
+            dist_src = 'bbox'
+            d_depth = self._depth_distance(cx_norm, cy_norm)
+            if np.isfinite(d_depth) and d_depth > DEPTH_NEAR:
+                dist = d_depth
+                dist_src = 'depth'
+                self._n_dist_depth += 1
+            elif bh > 5:
                 dist = (self.target_height * FX) / bh
+                self._n_dist_bbox += 1
 
             overlay = debug.copy()
             overlay[mask_np == 1] = (0, 200, 80)
             cv2.addWeighted(overlay, 0.4, debug, 0.6, 0, debug)
             cv2.rectangle(debug, (x, y), (x + bw, y + bh), (0, 255, 0), 2)
             cv2.circle(debug, (int(cx_px), int(cy_px)), 7, (0, 255, 255), -1)
-            label = f'[SAM3] {self.target_prompt}  {dist:.1f}m'
+            label = f'[SAM3:{dist_src}] {self.target_prompt}  {dist:.1f}m'
             cv2.putText(debug, label, (x, max(y - 10, 20)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 255, 0), 2)
 
@@ -331,12 +474,23 @@ class SAM3DetectorNode(Node):
         cy_px = y + bh / 2.0
         cx_norm = cx_px / w
         cy_norm = cy_px / h
-        if bh > 5:
+
+        # Tracker runs every frame (no inference latency), so the latest
+        # depth image already matches the RGB frame we're tracking on.
+        dist_src = 'bbox'
+        self._depth_for_sam3 = self._latest_depth   # alias for the helper
+        d_depth = self._depth_distance(cx_norm, cy_norm)
+        if np.isfinite(d_depth) and d_depth > DEPTH_NEAR:
+            dist = d_depth
+            dist_src = 'depth'
+            self._n_dist_depth += 1
+        elif bh > 5:
             dist = (self.target_height * FX) / bh
+            self._n_dist_bbox += 1
 
         cv2.rectangle(debug, (x, y), (x + bw, y + bh), (255, 140, 0), 2)
         cv2.circle(debug, (int(cx_px), int(cy_px)), 7, (0, 255, 255), -1)
-        label = f'[TRK] {self.target_prompt}  {dist:.1f}m'
+        label = f'[TRK:{dist_src}] {self.target_prompt}  {dist:.1f}m'
         cv2.putText(debug, label, (x, max(y - 10, 20)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.75, (255, 140, 0), 2)
 

@@ -14,6 +14,7 @@ setup(
         (os.path.join('share', package_name, 'launch'),  glob('launch/*.py')),
         (os.path.join('share', package_name, 'worlds'),  glob('worlds/*.sdf')),
         (os.path.join('share', package_name, 'config'),  glob('config/*.yaml')),
+        (os.path.join('share', package_name, 'scripts'), glob('scripts/*.py')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -26,6 +27,10 @@ setup(
             'mission_node    = drone_recon.mission_node:main',
             'sam3_detector   = drone_recon.sam3_detector:main',
             'image_capture   = drone_recon.image_capture:main',
+            'flight_logger   = drone_recon.flight_logger:main',
+            'run_recon       = drone_recon.run_recon:main',
+            'run_recon_da3   = drone_recon.run_recon_da3:main',
+            'voice_target    = drone_recon.voice_target:main',
         ],
     },
 )
